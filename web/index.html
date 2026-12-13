@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headless Harness - image to 3D</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/app.css">
+<script type="importmap">{"imports":{"three":"/static/vendor/three/three.module.js","three/addons/":"/static/vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 28 9.5v13L16 29 4 22.5v-13z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M4 9.5 16 16l12-6.5M16 16v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <div>
+        <div class="brand-name">Headless Harness</div>
+        <div class="brand-sub">image &rarr; 3D with a vision model driving Blender</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="chip" id="chip-llm" type="button" title="Model"><span class="dot"></span><span class="chip-text">model</span></button>
+      <span class="chip" id="chip-blender" title="Blender"><span class="dot"></span><span class="chip-text">Blender</span></span>
+      <span class="chip" id="chip-ws" title="Live connection"><span class="dot"></span><span class="chip-text">live</span></span>
+      <button class="btn ghost" id="btn-settings" type="button">Settings</button>
+    </div>
+  </header>
+
+  <aside class="sidebar">
+    <section class="card" id="new-job">
+      <h2>New model</h2>
+      <label class="dropzone" id="dropzone" tabindex="0">
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden>
+        <img id="drop-preview" alt="" hidden>
+        <div class="dropzone-hint" id="drop-hint">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div><strong>Drop a reference image</strong></div>
+          <div class="muted">or click to browse &middot; paste also works</div>
+        </div>
+      </label>
+      <div class="field-label">Style</div>
+      <div class="style-grid" id="style-grid" role="radiogroup" aria-label="3D style"></div>
+      <div class="field-label">Notes for the model <span class="muted">(optional)</span></div>
+      <textarea id="job-notes" rows="2" placeholder="e.g. only the chair, ignore the rug &middot; make it chunkier"></textarea>
+      <details class="more" id="job-options">
+        <summary>Options</summary>
+        <div class="opt-grid">
+          <label title="How fine the meshes are. Round forms get this many times the segments and fused bodies this many times the resolution in every direction, so the number of triangles grows with the square (4x finer = about 16x the triangles). Low poly stays as it is.">Mesh detail <select id="opt-mesh-detail"><option value="1">Standard</option><option value="2">High (2x finer)</option><option value="3">Ultra (3x finer)</option><option value="4">Extreme (4x finer)</option></select></label>
+          <label title="Bakes base colour, normal and occlusion/roughness/metallic maps of this size into the final model. The fine surface of each material (fur, fabric, wood grain, brushed metal ...) lives in these maps. 8K takes about half a minute on a GPU.">Textures <select id="opt-texture-size"><option value="0">none (plain colours)</option><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option></select></label>
+          <label title="The plan when the model names no number of its own; with the box below unticked, the fixed budget.">Steps planned <input type="number" id="opt-max-steps" min="1" max="60"></label>
+          <label title="The most steps this job may take, main build and detail pass together. Empty = no limit: the job ends when the model says it is done (or when you press Stop).">Step limit <input type="number" id="opt-step-limit" min="0" placeholder="no limit"></label>
+          <label title="How hard the model thinks before it answers.">Reasoning <input type="text" id="opt-reasoning" list="job-efforts" placeholder="as in the settings"></label>
+          <label class="check" title="The model plans how many steps the subject needs and takes more whenever it is not finished - up to the step limit, if there is one. Off: exactly the planned number of steps."><input type="checkbox" id="opt-auto-steps"> Model chooses and extends its steps</label>
+          <label class="check"><input type="checkbox" id="opt-blueprint"> Spatial blueprint + blockout</label>
+          <label class="check" title="After the main build the model compares close-ups with the reference, makes colour markings flush with the surface and adds the small details."><input type="checkbox" id="opt-detail-pass"> Detail pass (finer result)</label>
+          <label class="check"><input type="checkbox" id="opt-final-check"> Final check round</label>
+          <label class="check" title="The model can ask for images of surfaces - spotted skin, striped fur, wood grain, printed cloth - and lay them on the model. Codex's image skill makes them on your ChatGPT plan: about half a minute and one generated image each. Off: plain colours and the fine surface of the materials only."><input type="checkbox" id="opt-image-textures"> Generated textures (Codex image skill)</label>
+        </div>
+      </details>
+      <button class="btn primary wide" id="btn-generate" type="button" disabled>Generate 3D model</button>
+      <div class="form-error" id="job-error" hidden></div>
+    </section>
+    <section class="card grow" id="history-card">
+      <h2>History</h2>
+      <div class="history" id="history"></div>
+    </section>
+  </aside>
+
+  <main class="stage">
+    <div class="viewer" id="viewer">
+      <canvas id="canvas"></canvas>
+      <div class="viewer-empty" id="viewer-empty">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 56 19v26L32 58 8 45V19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 19 32 32l24-13M32 32v26" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        <div class="empty-title">No model yet</div>
+        <div class="muted">Drop a reference image on the left, pick a style and press Generate.<br>The model appears here and updates after every step.</div>
+      </div>
+      <div class="viewer-status" id="viewer-status" hidden>
+        <span class="spinner" id="status-spinner"></span>
+        <span id="status-text"></span>
+      </div>
+      <div class="viewer-tools" id="viewer-tools">
+        <button type="button" data-tool="fit" title="Frame the model (F)">Fit</button>
+        <button type="button" data-tool="matched" title="Look from the reference image's camera angle">Ref. view</button>
+        <button type="button" data-tool="rotate" title="Turntable">Spin</button>
+        <button type="button" data-tool="wire" title="Wireframe overlay (W)">Wire</button>
+        <button type="button" data-tool="clay" title="Clay: hide materials">Clay</button>
+        <button type="button" data-tool="grid" class="on" title="Ground grid (G)">Grid</button>
+        <button type="button" data-tool="light" title="Light / dark background">Light</button>
+      </div>
+      <figure class="ref-float" id="ref-float" hidden>
+        <img id="ref-image" alt="Reference image">
+        <figcaption><span>Reference</span><button type="button" id="ref-toggle" title="Show measurement grid">grid</button></figcaption>
+      </figure>
+      <div class="viewer-info" id="viewer-info"></div>
+    </div>
+    <div class="timeline-bar">
+      <div class="timeline" id="timeline" role="tablist" aria-label="Steps"></div>
+      <button class="btn small" id="btn-live" type="button" title="Follow the newest step" hidden>Jump to live</button>
+    </div>
+    <div class="downloads" id="downloads" hidden></div>
+  </main>
+
+  <section class="panel">
+    <div class="job-head" id="job-head" hidden>
+      <div class="job-title" id="job-title"></div>
+      <div class="job-meta" id="job-meta"></div>
+      <div class="job-actions">
+        <button class="btn danger small" id="btn-stop" type="button" hidden>Stop</button>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab on" data-tab="activity" role="tab">Activity</button>
+      <button type="button" class="tab" data-tab="spatial" role="tab">Spatial</button>
+      <button type="button" class="tab" data-tab="views" role="tab">Views</button>
+      <button type="button" class="tab" data-tab="code" role="tab">Code</button>
+      <button type="button" class="tab" data-tab="log" role="tab">Log</button>
+    </nav>
+    <div class="tab-body" id="tab-activity"><div class="feed" id="feed"></div></div>
+    <div class="tab-body" id="tab-spatial" hidden></div>
+    <div class="tab-body" id="tab-views" hidden></div>
+    <div class="tab-body" id="tab-code" hidden></div>
+    <div class="tab-body" id="tab-log" hidden><pre class="log" id="log"></pre></div>
+    <form class="composer" id="composer" hidden>
+      <textarea id="composer-text" rows="2" placeholder=""></textarea>
+      <button class="btn primary" type="submit" id="composer-send">Send</button>
+    </form>
+  </section>
+</div>
+
+<dialog id="settings-dialog" class="dialog">
+  <form method="dialog" class="dialog-inner" id="settings-form">
+    <header><h2>Settings</h2><button class="btn ghost small" value="cancel" type="submit" aria-label="Close">Close</button></header>
+    <div class="dialog-body">
+      <fieldset>
+        <legend>Model</legend>
+        <label>Answers come from <select name="provider"><option value="codex">Codex, with the ChatGPT plan it is signed in to</option><option value="openai">an OpenAI-compatible server</option></select></label>
+        <div id="codex-fields">
+          <div class="row">
+            <label class="grow">Model <select name="codex_model"><option value="">the model Codex is set to</option></select></label>
+            <label class="grow" title="How hard the model thinks before it answers. The highest efforts take minutes for one step and use the most of the plan.">Reasoning effort <select name="codex_effort"><option value="">as Codex is set</option></select></label>
+            <button class="btn" type="button" id="btn-test-codex">Check Codex</button>
+          </div>
+          <div class="hint" id="codex-result"></div>
+          <div class="hint">The harness starts the Codex that is installed on this computer and uses its sign-in (once: <code>codex login</code>). Every reply counts against the usage limit of that plan.</div>
+        </div>
+      </fieldset>
+      <fieldset id="openai-fields">
+        <legend>Model server (OpenAI-compatible)</legend>
+        <label>Base URL <input type="text" name="base_url" placeholder="http://192.168.1.211:8000/v1" spellcheck="false" autocomplete="off"></label>
+        <div class="row">
+          <label class="grow">API key <input type="password" name="api_key" placeholder="not needed for most local servers" autocomplete="off"></label>
+          <button class="btn" type="button" id="btn-clear-key" hidden>Remove stored key</button>
+        </div>
+        <div class="row">
+          <label class="grow">Model <select name="model"><option value="">first model the server lists</option></select></label>
+          <button class="btn" type="button" id="btn-test">Test connection</button>
+        </div>
+        <div class="hint" id="test-result"></div>
+        <div class="row3">
+          <label>Reasoning effort <input type="text" name="reasoning_effort" list="reasoning-levels" placeholder="server default"></label>
+          <label>Temperature <input type="number" name="temperature" step="0.05" min="0" max="2"></label>
+          <label>Max tokens <input type="number" name="max_tokens" min="0" step="256" title="0 = server default. Thinking tokens count against it."></label>
+        </div>
+        <label>Extra request fields (JSON) <input type="text" name="extra_body" placeholder='{"top_k": 40}' spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Agent</legend>
+        <div class="row3">
+          <label title="The plan when the model names no number of its own; with the box below unticked, the fixed budget.">Steps planned <input type="number" name="max_steps" min="1" max="60"></label>
+          <label title="The most steps one job may take, main build and detail pass together. Empty = no limit: a job ends when the model says it is done (or when you press Stop).">Step limit <input type="number" name="step_limit" min="0" placeholder="no limit"></label>
+          <label>Detail-pass steps <input type="number" name="detail_steps" min="1" max="20" title="Extra steps the model gets for the detail pass, after the main build."></label>
+        </div>
+        <div class="row3">
+          <label>Blockout corrections <input type="number" name="blueprint_rounds" min="0" max="4"></label>
+          <label id="ctx-openai" title="How much of the conversation is sent to the server before old steps are shortened.">Context budget (tokens) <input type="number" name="context_tokens" min="6000" step="1000"></label>
+          <label id="ctx-codex" title="How much of the conversation Codex keeps before old steps are shortened. Shortening starts a new Codex thread, which is read without the prompt cache once.">Context budget (tokens) <input type="number" name="codex_context_tokens" min="16000" step="1000"></label>
+        </div>
+        <label class="check" title="The model plans how many steps the subject needs and takes more whenever it is not finished - up to the step limit, if there is one. Off: exactly the planned number of steps."><input type="checkbox" name="auto_steps"> The model chooses how many steps it takes and extends them when it is not finished</label>
+        <label class="check"><input type="checkbox" name="blueprint"> Plan a spatial blueprint and check it as a blockout first</label>
+        <label class="check"><input type="checkbox" name="detail_pass"> Detail pass after the main build: close-up comparison, flush colour markings, small details</label>
+        <label class="check"><input type="checkbox" name="final_check"> Without a detail pass: ask for a final check against the reference before finishing</label>
+      </fieldset>
+      <fieldset>
+        <legend>Spatial feedback</legend>
+        <label class="check"><input type="checkbox" name="annotate"> Rulers, ground grid and numbered object markers on the views</label>
+        <label class="check"><input type="checkbox" name="silhouette"> Compare the silhouette with the reference</label>
+        <label class="check"><input type="checkbox" name="outline"> Draw the reference outline over the matched view</label>
+        <label class="check"><input type="checkbox" name="colour_check"> Measure the colours of the reference for the model and compare large parts with them</label>
+        <div class="row3">
+          <label>View tile size (px) <input type="number" name="tile" min="256" max="768" step="32"></label>
+          <label>Render engine <select name="render_engine"><option value="auto">auto</option><option value="eevee">EEVEE</option><option value="workbench">Workbench</option><option value="cycles">Cycles</option></select></label>
+          <label>Final render (px) <input type="number" name="final_render_size" min="256" max="4096" step="128"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Output quality</legend>
+        <div class="row3">
+          <label title="How fine the meshes are. Round forms get this many times the segments and fused bodies this many times the resolution in every direction, so the number of triangles grows with the square (4x finer = about 16x the triangles). Low poly stays as it is.">Mesh detail <select name="mesh_detail"><option value="1">Standard</option><option value="2">High (2x finer)</option><option value="3">Ultra (3x finer)</option><option value="4">Extreme (4x finer)</option></select></label>
+          <label title="Bakes base colour, normal and occlusion/roughness/metallic maps of this size into the final model. The fine surface of each material (fur, fabric, wood grain, brushed metal ...) lives in these maps. 8K takes about half a minute on a GPU.">Textures <select name="texture_size"><option value="0">none (plain colours)</option><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option></select></label>
+        </div>
+        <div class="hint">Mesh detail multiplies the resolution of the geometry itself; the texture maps carry the finest surface detail (fibres, weave, grain, pores) of what each part is made of. Both can also be chosen per job under Options.</div>
+        <label class="check" title="The model can ask for images of surfaces - spotted skin, striped fur, wood grain, printed cloth - and lay them on the model. Codex's image skill makes them on your ChatGPT plan: about half a minute and one generated image each. Off: plain colours and the fine surface of the materials only."><input type="checkbox" name="image_textures"> Generated textures: the model can ask for images of patterned surfaces, made by Codex's image skill</label>
+        <div class="row3">
+          <label title="How many generated textures the model may ask for in one run of a job. Each takes about half a minute and one generated image of your ChatGPT plan.">Most textures per run <input type="number" name="max_textures" min="0" max="24" step="1"></label>
+        </div>
+        <div class="hint">Generated textures come from the Codex installation of this machine and its ChatGPT sign-in - also when the model itself runs on a model server.</div>
+      </fieldset>
+      <fieldset>
+        <legend>Blender</legend>
+        <label>Installation <select name="blender_path"><option value="">newest installed</option></select></label>
+        <div class="hint" id="blender-hint"></div>
+      </fieldset>
+    </div>
+    <footer>
+      <div class="form-error" id="settings-error" hidden></div>
+      <button class="btn" value="cancel" type="submit">Cancel</button>
+      <button class="btn primary" type="button" id="btn-save-settings">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="lightbox" class="lightbox"><img id="lightbox-img" alt=""></dialog>
+<datalist id="job-efforts"></datalist>
+<datalist id="reasoning-levels"><option value="off"><option value="minimal"><option value="low"><option value="medium"><option value="high"><option value="xhigh"></datalist>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

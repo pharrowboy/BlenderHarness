@@ -1,0 +1,17 @@
+# jobs, settings (may hold an API key) and everything else the harness writes
+data/
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# browser test artefacts
+.playwright-mcp/
+
+# Blender backup files
+*.blend1
