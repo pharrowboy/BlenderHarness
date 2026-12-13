@@ -1,9 +1,10 @@
-# Headless Harness
+# Blender Headless Harness
 
 Turn one reference image into a 3D model. A vision model - reached through OpenAI's Codex and the ChatGPT plan it
 is signed in to, or served over an OpenAI-compatible API (llama.cpp, vLLM, LM Studio, Ollama ...) - writes Blender
 Python step by step; the harness runs it in headless Blender, measures the result, renders it from several sides
 and sends that back - until the model matches the picture. A web UI shows the model growing in real time.
+<img width="2558" height="1212" alt="image" src="https://github.com/user-attachments/assets/4748e3b7-414f-4f96-a96f-2ab61b2f3e06" />
 
 ```
 image ──► prepare ──► spatial blueprint ──► blockout check ──► build loop ──► detail pass ──► final files
